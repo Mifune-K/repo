@@ -26,21 +26,28 @@
 <div id="edge"></div>
 <div id="msg">リンクが途中で切れているようです。<br>LINEで届いたリンクを、もう一度そのまま開いてください。</div>
 <script>
-(() => {
+(async () => {
+  // 開いてよいアプリ。アドレスそのものではなく、元に戻せない印（SHA-256）だけを書く
+  const ALLOW = ['825dc8c0a9a37ef3966987cda9a9ec9294fa099ab9a214e4a90bf13226870b09'];
   const OK = /^[A-Za-z0-9_-]{40,120}$/, get = k => { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } }, set = (k, v) => { try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k); } catch (e) {} };
-  const fromLink = location.hash.slice(1), id = OK.test(fromLink) ? fromLink : get('id');
-  if (!OK.test(id)) { document.getElementById('msg').style.display = 'block'; return; }
-  if (!get('id')) set('id', id);
+  const bad = () => { document.getElementById('msg').style.display = 'block'; };
+  if (top !== self) return; // よそのサイトに埋め込まれたら何も出さない
+  const known = async id => OK.test(id) && ALLOW.includes([...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(id)))].map(b => b.toString(16).padStart(2, '0')).join(''));
+  const fromLink = location.hash.slice(1), id = await known(fromLink) ? fromLink : fromLink ? '' : get('id');
+  if (!await known(id)) return bad();
+  set('id', id);
   const f = document.createElement('iframe');
   f.title = 'お金管理'; f.allow = 'web-share; clipboard-write; camera';
   f.src = 'https://script.google.com/macros/s/' + id + '/exec';
-  document.body.append(f);
-  // ログインの印を、アプリごとにこの端末で覚えておく（iPhoneは中のページの記憶を消すことがあるため）
+  // この画面の中のアプリから来たものだけを相手にする（ほかの窓やページには鍵を渡さない）
+  const inside = w => { try { for (let i = 0; w && i < 6; i++) { if (w === f.contentWindow) return true; if (w === w.parent) return false; w = w.parent; } } catch (e) {} return false; };
+  // ログインの印を、この端末で覚えておく（iPhoneは中のページの記憶を消すことがあるため）
   addEventListener('message', e => {
-    if (!/^https:\/\/[a-z0-9-]+\.googleusercontent\.com$/.test(e.origin) || !e.data || e.data.arc === undefined) return;
+    if (!/^https:\/\/[a-z0-9-]+\.googleusercontent\.com$/.test(e.origin) || !e.data || e.data.arc === undefined || !inside(e.source)) return;
     if (e.data.arc === 'get') e.source.postMessage({ arc: 'key', key: get('key_' + id) }, e.origin);
     if (e.data.arc === 'set' && typeof e.data.key === 'string' && e.data.key.length < 200) set('key_' + id, e.data.key);
   });
+  document.body.append(f);
 })();
 </script>
 </body>
